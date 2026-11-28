@@ -1,91 +1,75 @@
-# <img src="web/static/assets/logo.svg" width="48" height="48" valign="middle"> Image Resizer
+<p align="center">
+  <img src="web/static/assets/hero.svg" width="100%" alt="Image Resizer: resize, filter, convert and export images from a self-hosted web UI or REST API">
+</p>
 
-![Build Status](https://img.shields.io/github/actions/workflow/status/arumes31/image-resizer/build.yml?branch=main&style=for-the-badge&logo=github&label=Build)
-![Security Audit](https://img.shields.io/github/actions/workflow/status/arumes31/image-resizer/security.yml?branch=main&style=for-the-badge&logo=pre-commit&label=Security)
-![Linting](https://img.shields.io/github/actions/workflow/status/arumes31/image-resizer/lint.yml?branch=main&style=for-the-badge&logo=go&label=Lint)
-![Go Version](https://img.shields.io/badge/Go-1.26.10-00ADD8?style=for-the-badge&logo=go)
-![Docker Ready](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker)
+<p align="center">
+  <img src="https://img.shields.io/github/actions/workflow/status/arumes31/image-resizer/build.yml?branch=main&style=flat-square&logo=github&label=build" alt="Build status">
+  <img src="https://img.shields.io/github/actions/workflow/status/arumes31/image-resizer/security.yml?branch=main&style=flat-square&label=security" alt="Security audit">
+  <img src="https://img.shields.io/github/actions/workflow/status/arumes31/image-resizer/lint.yml?branch=main&style=flat-square&logo=go&label=lint" alt="Lint">
+  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?style=flat-square&logo=go" alt="Go 1.27.4">
+  <img src="https://img.shields.io/badge/ghcr.io-image-2496ED?style=flat-square&logo=docker" alt="Docker image on GHCR">
+</p>
 
-**High-performance, secure, and modern image processing suite built with Go and Gin-Gonic.**
-
----
-
-## 🚀 Key Features
-
-| 🎭 **Artistic** | 📐 **Transform** | 🛠️ **Utility** |
-| :--- | :--- | :--- |
-| **Filters:** Noir, Vivid, Sepia, Invert, Grayscale | **Smart Crop:** 1:1, 16:9, 4:3 | **Batch Rename:** Custom templates |
-| **Adjustments:** Brightness, Contrast, Saturation | **Resize:** % or Pixel accurate | **Zip Bundling:** Batch downloads |
-| **Effects:** Pixelate, Blur, Sharpen | **Rotate:** 90°, 180°, 270° | **PDF Export:** Images to Document |
-| **Overlays:** Text (Custom Font), Image | **Flip:** Horizontal & Vertical | **EXIF Strip:** Privacy protection |
-
----
-
-## 📊 Performance Benchmark
-
-```mermaid
-xychart-beta
-    title "Processing Speed: Go vs Python (100MB Batch)"
-    x-axis ["Python (Pillow)", "Go (Imaging)"]
-    y-axis "Time (Seconds)" 0 --> 20
-    bar [18.4, 4.2]
-```
-*Note: The figures shown above are illustrative/approximate.*
-
----
-
-## 🏗️ Architecture
-
-```mermaid
-graph TD
-    UI[Web UI / JS] -->|Multipart Form| API[Go API / Gin]
-    API -->|Auth Middleware| SEC[Security Layer]
-    SEC -->|Options| PROC[Image Processor]
-    PROC -->|Imaging| RES[Resizer/Filters]
-    PROC -->|Freetype| TXT[Text Overlay]
-    PROC -->|Gofpdf| PDF[PDF Generator]
-    RES -->|Save| STORAGE[static/processed]
-    PDF -->|Save| STORAGE
-    STORAGE -->|Download| USER[User]
-```
-
----
-
-## 🛠️ Tech Stack
-
-- **Backend:** [Go 1.26.10+](https://go.dev/) (Docker: Go 1.27.3) + [Gin-Gonic](https://gin-gonic.com/)
-- **Processing:** [Imaging](https://github.com/disintegration/imaging), [Freetype](https://github.com/golang/freetype), [Gofpdf](https://github.com/jung-kurt/gofpdf), [chai2010/webp](https://github.com/chai2010/webp) (CGO), [go-ico](https://github.com/sergeymakinen/go-ico)
-- **Frontend:** Glassmorphism UI (Vanilla CSS + Vanilla JS)
-- **DevOps:** GitHub Actions, Docker (Alpine Multi-stage), [gosec](https://github.com/securego/gosec), [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)
-
----
+Drop a batch of photos into the browser, pick a size, filters and an output format, and download the results one by one, as a ZIP, or as a PDF. The same pipeline is available as an authenticated REST API for scripts. It runs as a single Go binary in a small Docker container, so your images never leave your server.
 
 ## 🚦 Quick Start
 
-### 📦 Run with Docker
 ```bash
-docker pull ghcr.io/arumes31/image-resizer:latest
-docker run -p 127.0.0.1:5000:5000   -e UI_PASSWORD="$(openssl rand -hex 16)"   -e API_KEY="$(openssl rand -hex 32)"   ghcr.io/arumes31/image-resizer:latest
+docker run -p 127.0.0.1:5000:5000 \
+  -e UI_PASSWORD="$(openssl rand -hex 16)" \
+  -e API_KEY="$(openssl rand -hex 32)" \
+  ghcr.io/arumes31/image-resizer:latest
 ```
-The container runs as an unprivileged `app` user. If you bind-mount `static/uploads` or `static/processed`, make sure they are writable by that user.
 
-The quick start publishes the port on loopback only, because the server speaks plain HTTP and the UI password and API key would otherwise cross the network unencrypted.
+Open `http://localhost:5000` and sign in as `admin` with the `UI_PASSWORD` you set.
 
-### 🔒 Remote Access (HTTPS)
-For access from other machines, use one of:
-- **Reverse proxy (recommended):** keep the container bound to `127.0.0.1` (or an internal Docker network) and terminate HTTPS in Caddy, nginx, Traefik or similar in front of it. Set `TRUSTED_PROXIES` to the proxy address so per-client rate limiting sees real client IPs.
+The port is published on loopback only, because the server speaks plain HTTP and the password and API key would otherwise cross the network unencrypted. See [Remote access](#-remote-access-https) for HTTPS. The container runs as an unprivileged `app` user; bind-mounted `static/uploads` or `static/processed` must be writable by that user.
+
+## 🚀 What It Does
+
+| 🎭 Artistic | 📐 Transform | 🛠️ Utility |
+| :--- | :--- | :--- |
+| **Filters:** Noir, Vivid, Sepia, Invert, Grayscale | **Smart crop:** 1:1, 16:9, 4:3 | **Batch rename:** custom templates |
+| **Adjustments:** brightness, contrast, saturation | **Resize:** by percent or exact pixels | **ZIP bundling:** batch downloads |
+| **Effects:** pixelate, blur, sharpen, vignette | **Rotate:** 90°, 180°, 270° | **PDF export:** images to one document |
+| **Overlays:** text (custom font), image watermark | **Flip:** horizontal and vertical | **EXIF strip:** remove GPS and timestamps |
+
+Input and output formats: JPG, PNG, GIF, BMP, TIFF, WebP and ICO, plus PDF as output.
+
+## 🏗️ How It Works
+
+```mermaid
+graph LR
+    UI[Web UI] -->|multipart upload| API[Gin HTTP server]
+    CLI[Scripts] -->|X-API-Key| API
+    API --> SEC[Auth, CSRF, rate limit, size checks]
+    SEC --> PROC[Image processor]
+    PROC --> OUT[static/processed]
+    OUT -->|download / ZIP| USER[User]
+```
+
+Each request is checked for authentication, size, file count and pixel count before any image is decoded. A bounded worker pool processes the images, writes them under random names, and an hourly cleanup job removes uploads after 1 hour and results after 12 hours.
+
+## 🔒 Remote Access (HTTPS)
+
+- **Reverse proxy (recommended):** keep the container bound to `127.0.0.1` (or an internal Docker network) and terminate HTTPS in Caddy, nginx, Traefik or similar. Set `TRUSTED_PROXIES` to the proxy address so per-client rate limiting sees real client IPs.
 - **Built-in TLS:** mount a certificate and key and set `TLS_CERT_FILE` and `TLS_KEY_FILE`; the server then serves HTTPS only (TLS 1.2+) on `PORT`.
   ```bash
-  docker run -p 5000:5000 -v /etc/ssl/resizer:/certs:ro     -e TLS_CERT_FILE=/certs/fullchain.pem -e TLS_KEY_FILE=/certs/privkey.pem     -e UI_PASSWORD="$(openssl rand -hex 16)" -e API_KEY="$(openssl rand -hex 32)"     ghcr.io/arumes31/image-resizer:latest
+  docker run -p 5000:5000 -v /etc/ssl/resizer:/certs:ro \
+    -e TLS_CERT_FILE=/certs/fullchain.pem -e TLS_KEY_FILE=/certs/privkey.pem \
+    -e UI_PASSWORD="$(openssl rand -hex 16)" -e API_KEY="$(openssl rand -hex 32)" \
+    ghcr.io/arumes31/image-resizer:latest
   ```
 
-### 🔨 Development Mode
-```bash
-go run cmd/server/main.go
-```
-Open `http://localhost:5000` to access the dashboard.
+## 🔨 Development
 
-### ⚙️ Configuration
+```bash
+go run ./cmd/server
+```
+
+Requires Go 1.27.4+ and a C toolchain (WebP support uses CGO). Open `http://localhost:5000`.
+
+## ⚙️ Configuration
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
@@ -102,8 +86,6 @@ Open `http://localhost:5000` to access the dashboard.
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | *(unset)* | PEM certificate and key. When both are set the server serves HTTPS instead of HTTP. Setting only one is a startup error. |
 
 Uploads through the web UI are CSRF-protected: browsers must send `Sec-Fetch-Site: same-origin`, and clients that do not send `Sec-Fetch-Site` must send an `X-Requested-With` header. Scripts should use the Developer API instead. `/download-all` archives are limited to 100 distinct files and 512 MB in total.
-
----
 
 ## 🧑‍💻 Developer API
 
@@ -192,8 +174,6 @@ Returned when the request body exceeds `MAX_UPLOAD_MB` or the per-IP rate limit 
 
 Processed files are named with a random 128-bit suffix and can be fetched via `/processed/<processedName>` or `/download/<processedName>`.
 
----
-
 ## 🔒 Security & Privacy
 - **Privacy:** One-click EXIF stripping removes metadata (GPS, Timestamps).
 - **Safety:** Constant-time comparison for API keys; request body cap, file count limit, per-IP rate limit and processing concurrency limit; images over 40 megapixels (input or output) are rejected before decoding to prevent decompression bombs.
@@ -201,5 +181,9 @@ Processed files are named with a random 128-bit suffix and can be fetched via `/
 - **Automatic Cleanup:** A background worker runs hourly to purge uploaded source images older than 1 hour and processed images older than 12 hours.
 - **Audited:** Scanned with `gosec` and `govulncheck` on every commit.
 
----
-*Built with ❤️ by arumes31 - 2026 Edition*
+## 🛠️ Tech Stack
+
+- **Backend:** [Go](https://go.dev/) 1.27.4 + [Gin](https://gin-gonic.com/)
+- **Processing:** [imaging](https://github.com/disintegration/imaging), [freetype](https://github.com/golang/freetype), [gofpdf](https://github.com/jung-kurt/gofpdf), [chai2010/webp](https://github.com/chai2010/webp) (CGO), [go-ico](https://github.com/sergeymakinen/go-ico)
+- **Frontend:** vanilla HTML, CSS and JavaScript, no external CDNs
+- **DevOps:** GitHub Actions, multi-stage Alpine Docker image, [gosec](https://github.com/securego/gosec), [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), CodeQL, gitleaks
