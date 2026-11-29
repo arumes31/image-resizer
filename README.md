@@ -15,13 +15,16 @@ Drop a batch of photos into the browser, pick a size, filters and an output form
 ## 🚦 Quick Start
 
 ```bash
+UI_PASSWORD="$(openssl rand -hex 16)"
+API_KEY="$(openssl rand -hex 32)"
+echo "UI password: $UI_PASSWORD"; echo "API key: $API_KEY"   # save these
 docker run -p 127.0.0.1:5000:5000 \
-  -e UI_PASSWORD="$(openssl rand -hex 16)" \
-  -e API_KEY="$(openssl rand -hex 32)" \
+  -e UI_PASSWORD="$UI_PASSWORD" \
+  -e API_KEY="$API_KEY" \
   ghcr.io/arumes31/image-resizer:latest
 ```
 
-Open `http://localhost:5000` and sign in as `admin` with the `UI_PASSWORD` you set.
+Open `http://localhost:5000` and sign in as `admin` with the printed UI password.
 
 The port is published on loopback only, because the server speaks plain HTTP and the password and API key would otherwise cross the network unencrypted. See [Remote access](#-remote-access-https) for HTTPS. The container runs as an unprivileged `app` user; bind-mounted `static/uploads` or `static/processed` must be writable by that user.
 
@@ -53,11 +56,11 @@ Each request is checked for authentication, size, file count and pixel count bef
 ## 🔒 Remote Access (HTTPS)
 
 - **Reverse proxy (recommended):** keep the container bound to `127.0.0.1` (or an internal Docker network) and terminate HTTPS in Caddy, nginx, Traefik or similar. Set `TRUSTED_PROXIES` to the proxy address so per-client rate limiting sees real client IPs.
-- **Built-in TLS:** mount a certificate and key and set `TLS_CERT_FILE` and `TLS_KEY_FILE`; the server then serves HTTPS only (TLS 1.2+) on `PORT`.
+- **Built-in TLS:** mount a certificate and key and set `TLS_CERT_FILE` and `TLS_KEY_FILE`; the server then serves HTTPS only (TLS 1.2+) on `PORT`. Set `UI_PASSWORD` and `API_KEY` as in the Quick Start first.
   ```bash
   docker run -p 5000:5000 -v /etc/ssl/resizer:/certs:ro \
     -e TLS_CERT_FILE=/certs/fullchain.pem -e TLS_KEY_FILE=/certs/privkey.pem \
-    -e UI_PASSWORD="$(openssl rand -hex 16)" -e API_KEY="$(openssl rand -hex 32)" \
+    -e UI_PASSWORD="$UI_PASSWORD" -e API_KEY="$API_KEY" \
     ghcr.io/arumes31/image-resizer:latest
   ```
 
