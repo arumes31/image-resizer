@@ -457,6 +457,23 @@ func parseHexColor(hexStr string) (r, g, b uint8) {
 	return
 }
 
+// checkPalette rejects paletted images with pixel indexes past the palette.
+// Crafted TIFFs decode to such images, and imaging (no fixed release,
+// CVE-2023-36308) indexes the palette unchecked in worker goroutines, where a
+// panic would crash the whole server instead of failing the request.
+func checkPalette(img image.Image) error {
+	p, ok := img.(*image.Paletted)
+	if !ok {
+		return nil
+	}
+	for _, i := range p.Pix {
+		if int(i) >= len(p.Palette) {
+			return errors.New("invalid image: palette index out of range")
+		}
+	}
+	return nil
+}
+
 // ProcessImage processes the image at srcPath and writes the result into destDir.
 // origName is the client-supplied file name; it is only used (sanitized) to
 // build a readable output name. Processing stops between steps once ctx is
@@ -480,6 +497,9 @@ func ProcessImage(ctx context.Context, srcPath, origName, destDir string, opts *
 	img, err := imaging.Open(srcPath, imaging.AutoOrientation(true))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open image: %w", err)
+	}
+	if pErr := checkPalette(img); pErr != nil {
+		return nil, pErr
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

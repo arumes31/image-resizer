@@ -195,3 +195,24 @@ func TestDownloadAllMemberLimit(t *testing.T) {
 		t.Fatalf("expected 413, got %d", w.Code)
 	}
 }
+
+func TestDownloadServesOnlyProcessedFiles(t *testing.T) {
+	s := newTestServer(t)
+	if err := os.WriteFile(filepath.Join(s.cfg.ProcessedFolder, "a.png"), pngBytes(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	get := func(name string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/download/"+name, http.NoBody))
+		return w
+	}
+	w := get("a.png")
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Disposition"), `filename="a.png"`) {
+		t.Fatalf("expected 200 attachment, got %d %q", w.Code, w.Header().Get("Content-Disposition"))
+	}
+	for _, name := range []string{"..", "%2e%2e", ".hidden", "missing.png"} {
+		if w := get(name); w.Code != http.StatusNotFound {
+			t.Fatalf("%s: expected 404, got %d", name, w.Code)
+		}
+	}
+}

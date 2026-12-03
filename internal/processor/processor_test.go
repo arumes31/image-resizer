@@ -280,3 +280,17 @@ func TestFillBoundedCropsFirst(t *testing.T) {
 		t.Fatalf("got %v", b)
 	}
 }
+
+func TestCheckPaletteRejectsOutOfRangeIndex(t *testing.T) {
+	img := image.NewPaletted(image.Rect(0, 0, 2, 1), color.Palette{color.Black})
+	if err := checkPalette(img); err != nil {
+		t.Fatalf("valid paletted image rejected: %v", err)
+	}
+	img.Pix[1] = 5
+	if err := checkPalette(img); err == nil {
+		t.Fatal("expected out-of-range palette index to be rejected")
+	}
+	if err := checkPalette(image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatalf("non-paletted image rejected: %v", err)
+	}
+}

@@ -124,16 +124,34 @@ func (s *Server) handleIndex(c *gin.Context) {
 // IMP-02 FIX: New route for downloading a single processed file with
 // proper Content-Disposition header.
 func (s *Server) handleDownload(c *gin.Context) {
-	filename := filepath.Base(c.Param("filename")) // sanitize path component
-	filePath := filepath.Join(s.cfg.ProcessedFolder, filename)
+	filename := filepath.Base(c.Param("filename"))
+	if !archiveName.MatchString(filename) {
+		c.String(http.StatusNotFound, "File not found")
+		return
+	}
 
-	if _, err := os.Stat(filePath); os.IsNotExist(err) {
+	// Like /download-all, open through an os.Root so the name can never
+	// escape the processed folder (including via symlinks).
+	root, err := os.OpenRoot(s.cfg.ProcessedFolder)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to open file")
+		return
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(filename)
+	if err != nil {
+		c.String(http.StatusNotFound, "File not found")
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		c.String(http.StatusNotFound, "File not found")
 		return
 	}
 
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-	c.File(filePath)
+	http.ServeContent(c.Writer, c.Request, filename, info.ModTime(), f)
 }
 
 func (s *Server) handleDownloadAll(c *gin.Context) {
