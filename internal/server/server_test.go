@@ -216,3 +216,19 @@ func TestDownloadServesOnlyProcessedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadRejectsSymlinkOutsideProcessed(t *testing.T) {
+	s := newTestServer(t)
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	if err := os.WriteFile(outside, []byte("sentinel"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.cfg.ProcessedFolder, "escape.png")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/download/escape.png", http.NoBody))
+	if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "sentinel") {
+		t.Fatalf("expected 404 without file content, got %d %q", w.Code, w.Body.String())
+	}
+}
