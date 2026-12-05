@@ -62,3 +62,5 @@ Desktop.ini
 docs/
 scratch/
 
+# graphify knowledge graph output
+graphify-out/
