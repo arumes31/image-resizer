@@ -1,6 +1,9 @@
-<p align="center">
-  <img src="web/static/assets/hero.svg" width="100%" alt="Image Resizer: resize, filter, convert and export images from a self-hosted web UI or REST API">
-</p>
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+  <img src=".github/assets/banner-light.svg" width="100%" alt="Image Resizer: Resize, filter and export images locally">
+</picture>
+</div>
 
 <p align="center">
   <img src="https://img.shields.io/github/actions/workflow/status/arumes31/image-resizer/build.yml?branch=main&style=flat-square&logo=github&label=build" alt="Build status">
@@ -12,21 +15,36 @@
 
 Drop a batch of photos into the browser, pick a size, filters and an output format, and download the results one by one, as a ZIP, or as a PDF. The same pipeline is available as an authenticated REST API for scripts. It runs as a single Go binary in a small Docker container, so your images never leave your server.
 
-## 🚦 Quick Start
+## Quick start with Docker Compose
+
+Install Docker Compose and OpenSSL. The published `:latest` image is available for `linux/amd64`; there is no verified native arm64 image here. Run from the cloned repository:
 
 ```bash
-UI_PASSWORD="$(openssl rand -hex 16)"
-API_KEY="$(openssl rand -hex 32)"
-echo "UI password: $UI_PASSWORD"; echo "API key: $API_KEY"   # save these
-docker run -p 127.0.0.1:5000:5000 \
-  -e UI_PASSWORD="$UI_PASSWORD" \
-  -e API_KEY="$API_KEY" \
+test -e .env || (umask 077; set -o noclobber; printf 'UI_PASSWORD=%s\nAPI_KEY=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > .env)
+docker compose up -d
+```
+
+Open <http://localhost:5000> and sign in as `admin` with the `UI_PASSWORD` in
+your local `.env`. Keep that file private. The [Compose file](compose.yaml)
+binds to loopback, runs the image’s unprivileged user, and keeps transient uploads
+and processed files in named volumes. Do not copy the deployment to a remote
+host without following the [HTTPS instructions](#-remote-access-https).
+
+<details>
+<summary>Run without Compose</summary>
+
+Use the same `.env` file from above:
+
+```bash
+docker run -d --name image-resizer --restart unless-stopped \
+  -p 127.0.0.1:5000:5000 --env-file .env \
   ghcr.io/arumes31/image-resizer:latest
 ```
 
-Open `http://localhost:5000` and sign in as `admin` with the printed UI password.
+If bind-mounting data, the container’s `app` user must be able to write to the
+mounted upload and processing directories.
 
-The port is published on loopback only, because the server speaks plain HTTP and the password and API key would otherwise cross the network unencrypted. See [Remote access](#-remote-access-https) for HTTPS. The container runs as an unprivileged `app` user; bind-mounted `static/uploads` or `static/processed` must be writable by that user.
+</details>
 
 ## 🚀 What It Does
 
@@ -56,11 +74,11 @@ Each request is checked for authentication, size, file count and pixel count bef
 ## 🔒 Remote Access (HTTPS)
 
 - **Reverse proxy (recommended):** keep the container bound to `127.0.0.1` (or an internal Docker network) and terminate HTTPS in Caddy, nginx, Traefik or similar. Set `TRUSTED_PROXIES` to the proxy address so per-client rate limiting sees real client IPs.
-- **Built-in TLS:** mount a certificate and key and set `TLS_CERT_FILE` and `TLS_KEY_FILE`; the server then serves HTTPS only (TLS 1.2+) on `PORT`. Set `UI_PASSWORD` and `API_KEY` as in the Quick Start first.
+- **Built-in TLS:** mount a certificate and key and set `TLS_CERT_FILE` and `TLS_KEY_FILE`; the server then serves HTTPS only (TLS 1.2+) on `PORT`. Create the private `.env` file from Quick start first.
   ```bash
   docker run -p 5000:5000 -v /etc/ssl/resizer:/certs:ro \
     -e TLS_CERT_FILE=/certs/fullchain.pem -e TLS_KEY_FILE=/certs/privkey.pem \
-    -e UI_PASSWORD="$UI_PASSWORD" -e API_KEY="$API_KEY" \
+    --env-file .env \
     ghcr.io/arumes31/image-resizer:latest
   ```
 

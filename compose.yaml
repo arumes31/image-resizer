@@ -1,0 +1,15 @@
+services:
+  image-resizer:
+    image: ghcr.io/arumes31/image-resizer:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:5000:5000" # Plain HTTP stays on loopback.
+    volumes:
+      - uploads:/app/static/uploads
+      - processed:/app/static/processed
+
+volumes:
+  uploads:
+  processed:
