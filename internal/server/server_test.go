@@ -3,6 +3,7 @@ package server
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image-resizer/internal/config"
@@ -20,11 +21,17 @@ import (
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
+	return newTestServerWithAPIKey(t, "")
+}
+
+func newTestServerWithAPIKey(t *testing.T, key string) *Server {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
 	cfg := &config.Config{
 		UploadFolder:       filepath.Join(dir, "uploads"),
 		ProcessedFolder:    filepath.Join(dir, "processed"),
+		APIKey:             key,
 		MaxContentLength:   1024 * 1024,
 		MaxFilesPerRequest: 2,
 		Port:               "0",
@@ -35,6 +42,9 @@ func newTestServer(t *testing.T) *Server {
 		}
 	}
 	s := &Server{router: gin.New(), cfg: cfg, jobs: make(chan struct{}, 1), archives: make(chan struct{}, 1)}
+	if err := os.Mkdir(s.uiResults(), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	s.setupRoutes()
 	return s
 }
@@ -165,7 +175,7 @@ func downloadAll(t *testing.T, s *Server, query string) *httptest.ResponseRecord
 func TestDownloadAllDeduplicates(t *testing.T) {
 	s := newTestServer(t)
 	for _, n := range []string{"a.png", "b.png"} {
-		if err := os.WriteFile(filepath.Join(s.cfg.ProcessedFolder, n), pngBytes(t), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(s.uiResults(), n), pngBytes(t), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -187,7 +197,7 @@ func TestDownloadAllMemberLimit(t *testing.T) {
 	names := make([]string, maxArchiveFiles+1)
 	for i := range names {
 		names[i] = fmt.Sprintf("f%d.png", i)
-		if err := os.WriteFile(filepath.Join(s.cfg.ProcessedFolder, names[i]), []byte("x"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(s.uiResults(), names[i]), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +208,7 @@ func TestDownloadAllMemberLimit(t *testing.T) {
 
 func TestDownloadServesOnlyProcessedFiles(t *testing.T) {
 	s := newTestServer(t)
-	if err := os.WriteFile(filepath.Join(s.cfg.ProcessedFolder, "a.png"), pngBytes(t), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.uiResults(), "a.png"), pngBytes(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	get := func(name string) *httptest.ResponseRecorder {
@@ -223,12 +233,108 @@ func TestDownloadRejectsSymlinkOutsideProcessed(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("sentinel"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(s.cfg.ProcessedFolder, "escape.png")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(s.uiResults(), "escape.png")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	w := httptest.NewRecorder()
 	s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/download/escape.png", http.NoBody))
 	if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "sentinel") {
 		t.Fatalf("expected 404 without file content, got %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestAPIAndUIResultNamespaces(t *testing.T) {
+	const key = "test-key-not-a-production-credential"
+	s := newTestServerWithAPIKey(t, key)
+	upload := func(path, apiKey, format string) (name, downloadURL string) {
+		t.Helper()
+		req := uploadRequest(t, map[string]string{"format": format}, map[string][]byte{"fixture.png": pngBytes(t)})
+		req.URL.Path = path
+		req.Header.Set("X-API-Key", apiKey)
+		res := httptest.NewRecorder()
+		s.router.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("upload %s: %d %s", path, res.Code, res.Body.String())
+		}
+		var payload struct {
+			Results []struct {
+				ProcessedName string `json:"processedName"`
+				DownloadURL   string `json:"downloadUrl"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil || len(payload.Results) != 1 {
+			t.Fatalf("upload response: %s (%v)", res.Body.String(), err)
+		}
+		return payload.Results[0].ProcessedName, payload.Results[0].DownloadURL
+	}
+	uiName, uiURL := upload("/", "", "png")
+	apiName, apiURL := upload("/api/v1/process", key, "pdf")
+	if uiURL != "" || apiURL != "/api/v1/download/"+apiName {
+		t.Fatalf("unexpected result URLs: %q, %q", uiURL, apiURL)
+	}
+
+	assertStatus := func(path, apiKey string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-API-Key", apiKey)
+		res := httptest.NewRecorder()
+		s.router.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s: status = %d, want %d", path, res.Code, want)
+		}
+		return res
+	}
+	assertStatus("/processed/"+uiName, "", http.StatusOK)
+	assertStatus("/download/"+uiName, "", http.StatusOK)
+	assertStatus("/download/"+apiName, "", http.StatusNotFound)
+	assertStatus("/processed/"+apiName, "", http.StatusNotFound)
+	assertStatus("/processed/.api-results/"+apiName, "", http.StatusNotFound)
+	assertStatus("/static/.api-results/"+apiName, "", http.StatusNotFound)
+	assertStatus("/download-all?files="+apiName, "", http.StatusNotFound)
+	assertStatus(apiURL, "", http.StatusUnauthorized)
+	assertStatus(apiURL, "wrong", http.StatusUnauthorized)
+	assertStatus("/api/v1/download/"+uiName, key, http.StatusNotFound)
+	assertStatus("/api/v1/download-all?files="+apiName, "", http.StatusUnauthorized)
+	assertStatus("/api/v1/download-all?files="+uiName, key, http.StatusNotFound)
+	assertStatus("/api/v1/download-all?files="+apiName, key, http.StatusOK)
+
+	result := assertStatus(apiURL, key, http.StatusOK)
+	preflight := httptest.NewRecorder()
+	preflightReq := httptest.NewRequest(http.MethodOptions, apiURL, nil)
+	preflightReq.Header.Set("Origin", "https://automation.example.invalid")
+	preflightReq.Header.Set("Access-Control-Request-Method", http.MethodHead)
+	preflightReq.Header.Set("Access-Control-Request-Headers", "X-API-Key")
+	s.router.ServeHTTP(preflight, preflightReq)
+	if preflight.Code != http.StatusNoContent || !strings.Contains(preflight.Header().Get("Access-Control-Allow-Methods"), "HEAD") {
+		t.Fatal("authorized browsers cannot preflight result metadata requests")
+	}
+	if result.Header().Get("Cache-Control") != "private, no-store" || !bytes.HasPrefix(result.Body.Bytes(), []byte("%PDF-")) {
+		t.Fatal("authorized result lacks privacy header or expected PDF")
+	}
+	if err := os.WriteFile(filepath.Join(s.cfg.ProcessedFolder, "legacy.png"), pngBytes(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus("/processed/legacy.png", "", http.StatusNotFound)
+	assertStatus("/api/v1/download/legacy.png", key, http.StatusNotFound)
+}
+
+type readCounter struct{ calls int }
+
+func (r *readCounter) Read([]byte) (int, error) {
+	r.calls++
+	return 0, fmt.Errorf("body was read before job admission")
+}
+
+func TestUploadAdmissionRunsBeforeBodyRead(t *testing.T) {
+	s := newTestServer(t)
+	s.jobs <- struct{}{}
+	t.Cleanup(func() { <-s.jobs })
+	body := &readCounter{}
+	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	res := httptest.NewRecorder()
+	s.router.ServeHTTP(res, req)
+	if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") == "" || body.calls != 0 {
+		t.Fatalf("admission returned %d and read body %d times", res.Code, body.calls)
 	}
 }
