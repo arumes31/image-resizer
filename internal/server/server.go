@@ -579,7 +579,7 @@ func (s *Server) handleUpload(c *gin.Context, dir, downloadPrefix string) {
 	// with just the PDF document instead of returning both the PDF and intermediate JPGs.
 	// This prevents the frontend from displaying intermediate JPGs to the user.
 	if opts.Format == "pdf" && len(processedPaths) > 0 {
-		var remaining int64 = maxPDFIntermediateBytes
+		remaining := maxPDFIntermediateBytes
 		for _, path := range processedPaths {
 			info, err := os.Stat(path)
 			if err != nil {

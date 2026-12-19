@@ -275,7 +275,7 @@ func TestAPIAndUIResultNamespaces(t *testing.T) {
 
 	assertStatus := func(path, apiKey string, want int) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 		req.Header.Set("X-API-Key", apiKey)
 		res := httptest.NewRecorder()
 		s.router.ServeHTTP(res, req)
@@ -300,7 +300,7 @@ func TestAPIAndUIResultNamespaces(t *testing.T) {
 
 	result := assertStatus(apiURL, key, http.StatusOK)
 	preflight := httptest.NewRecorder()
-	preflightReq := httptest.NewRequest(http.MethodOptions, apiURL, nil)
+	preflightReq := httptest.NewRequest(http.MethodOptions, apiURL, http.NoBody)
 	preflightReq.Header.Set("Origin", "https://automation.example.invalid")
 	preflightReq.Header.Set("Access-Control-Request-Method", http.MethodHead)
 	preflightReq.Header.Set("Access-Control-Request-Headers", "X-API-Key")
