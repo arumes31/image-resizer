@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 1200 360" role="img" aria-labelledby="t d">
+  <title id="t">Image Resizer</title>
+  <desc id="d">A large image frame shrinks into a smaller processed frame: resize, filter, convert and export images with a self-hosted Go server.</desc>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06b6d4"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="360" rx="24" fill="#0f172a"/>
+  <!-- source frame -->
+  <rect x="70" y="70" width="280" height="220" rx="14" fill="none" stroke="#334155" stroke-width="3" stroke-dasharray="10 8"/>
+  <path d="M90 270 L170 180 L230 240 L270 200 L330 270 Z" fill="#1e293b"/>
+  <circle cx="290" cy="120" r="20" fill="#1e293b"/>
+  <!-- arrow -->
+  <path d="M380 180 H470" stroke="url(#g)" stroke-width="6" stroke-linecap="round"/>
+  <path d="M458 166 L476 180 L458 194" fill="none" stroke="url(#g)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- processed frame -->
+  <rect x="500" y="115" width="160" height="130" rx="12" fill="none" stroke="url(#g)" stroke-width="5"/>
+  <path d="M514 232 L560 180 L594 214 L616 192 L648 232 Z" fill="url(#g)" opacity="0.8"/>
+  <circle cx="626" cy="146" r="12" fill="url(#g)"/>
+  <!-- text -->
+  <text x="720" y="160" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="56" font-weight="700" fill="#f8fafc">Image Resizer</text>
+  <text x="722" y="206" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="24" fill="#94a3b8">Resize, filter, convert and export images</text>
+  <text x="722" y="240" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="24" fill="#94a3b8">from a self-hosted web UI or REST API.</text>
+</svg>

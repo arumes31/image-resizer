@@ -195,3 +195,40 @@ func TestDownloadAllMemberLimit(t *testing.T) {
 		t.Fatalf("expected 413, got %d", w.Code)
 	}
 }
+
+func TestDownloadServesOnlyProcessedFiles(t *testing.T) {
+	s := newTestServer(t)
+	if err := os.WriteFile(filepath.Join(s.cfg.ProcessedFolder, "a.png"), pngBytes(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	get := func(name string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/download/"+name, http.NoBody))
+		return w
+	}
+	w := get("a.png")
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Disposition"), `filename="a.png"`) {
+		t.Fatalf("expected 200 attachment, got %d %q", w.Code, w.Header().Get("Content-Disposition"))
+	}
+	for _, name := range []string{"..", "%2e%2e", ".hidden", "missing.png"} {
+		if w := get(name); w.Code != http.StatusNotFound {
+			t.Fatalf("%s: expected 404, got %d", name, w.Code)
+		}
+	}
+}
+
+func TestDownloadRejectsSymlinkOutsideProcessed(t *testing.T) {
+	s := newTestServer(t)
+	outside := filepath.Join(t.TempDir(), "secret.png")
+	if err := os.WriteFile(outside, []byte("sentinel"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.cfg.ProcessedFolder, "escape.png")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/download/escape.png", http.NoBody))
+	if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "sentinel") {
+		t.Fatalf("expected 404 without file content, got %d %q", w.Code, w.Body.String())
+	}
+}
