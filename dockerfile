@@ -22,7 +22,8 @@ FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c60
 WORKDIR /app
 
 # Install fonts for text overlay and ca-certificates for HTTPS
-RUN apk add --no-cache ttf-dejavu ca-certificates
+RUN apk add --no-cache ttf-dejavu ca-certificates 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0' \
+    'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
 
 # Copy binary from builder
 COPY --from=builder /app/image-resizer .
