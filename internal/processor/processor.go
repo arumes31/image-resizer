@@ -108,6 +108,7 @@ var repeatedDots = regexp.MustCompile(`\.{2,}`)
 type ProcessResult struct {
 	OriginalName  string `json:"originalName"`
 	ProcessedName string `json:"processedName"`
+	DownloadURL   string `json:"downloadUrl,omitempty"`
 	OriginalSize  string `json:"originalSize"`
 	NewSize       string `json:"newSize"`
 	NewFilePath   string `json:"-"` // server-side path, never sent to clients
