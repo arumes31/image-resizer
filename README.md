@@ -113,7 +113,7 @@ Uploads through the web UI are CSRF-protected: browsers must send `Sec-Fetch-Sit
 The suite includes a secure REST API for headless automation.
 
 **Authentication:**
-All API endpoints (except `/api/v1/status`) require an API key passed via the HTTP headers.
+All API endpoints require an API key passed via the HTTP headers.
 - **Header:** `X-API-Key`
 - **Value:** Your configured secure key.
 
@@ -174,6 +174,7 @@ All API endpoints (except `/api/v1/status`) require an API key passed via the HT
     {
       "originalName": "photo.jpg",
       "processedName": "processed_photo_3f9c2b7e8a1d4c6f9e0b2a4d6c8e0f12.jpg",
+      "downloadUrl": "/api/v1/download/processed_photo_3f9c2b7e8a1d4c6f9e0b2a4d6c8e0f12.jpg",
       "originalSize": "4000x3000",
       "newSize": "2000x1500"
     }
@@ -191,9 +192,18 @@ Returned if all uploaded files fail to process. Includes an `errors` array.
 Returned for invalid form data, unallowed file extensions or formats, invalid rename templates, or too many files.
 
 *Payload Too Large (413) / Too Many Requests (429):*
-Returned when the request body exceeds `MAX_UPLOAD_MB` or the per-IP rate limit is hit.
+Returned when the request body exceeds `MAX_UPLOAD_MB`, a PDF would exceed the 64 MiB intermediate-image budget, or the per-IP rate limit is hit. When all processing slots are occupied, the server declines new work before parsing the upload and returns 503 with `Retry-After`.
 
-Processed files are named with a random 128-bit suffix and can be fetched via `/processed/<processedName>` or `/download/<processedName>`.
+#### 3. Download API results
+
+Fetch each returned `downloadUrl` with the same `X-API-Key` header. For an archive, use
+`GET /api/v1/download-all?files=<comma-separated processed names>` with the API key.
+API results are not served by the web UI routes. UI previews and downloads still use
+`/processed/<processedName>` and `/download/<processedName>` for results processed in the UI.
+
+Existing result links from before this separation are intentionally no longer served because
+their origin cannot be determined. Reprocess the input to get a new link. These temporary
+files remain subject to the existing cleanup interval.
 
 ## 🔒 Security & Privacy
 - **Privacy:** One-click EXIF stripping removes metadata (GPS, Timestamps).

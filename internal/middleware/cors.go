@@ -11,7 +11,7 @@ import (
 func CORS() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Access-Control-Allow-Origin", "*")
-		c.Header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		c.Header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
 		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, X-API-Key")
 		c.Header("Access-Control-Max-Age", "86400")
 

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,6 +32,8 @@ const (
 	maxArchiveBytes = 512 << 20
 	// maxConcurrentArchives bounds archives built at the same time.
 	maxConcurrentArchives = 2
+	// Keep the total encoded intermediate image data given to the PDF writer bounded.
+	maxPDFIntermediateBytes int64 = 64 << 20
 )
 
 // archiveName matches the names ProcessImage gives its outputs.
@@ -40,7 +43,7 @@ type Server struct {
 	router   *gin.Engine
 	cfg      *config.Config
 	http     *http.Server
-	jobs     chan struct{} // bounds concurrent image processing
+	jobs     chan struct{} // bounds admitted uploads, including multipart parsing and PDF assembly
 	archives chan struct{} // bounds concurrent archive builds
 }
 
@@ -83,26 +86,39 @@ func NewServer(cfg *config.Config) *Server {
 	return s
 }
 
+func (s *Server) uiResults() string {
+	return filepath.Join(s.cfg.ProcessedFolder, ".ui-results")
+}
+
+func (s *Server) apiResults() string {
+	return filepath.Join(s.cfg.ProcessedFolder, ".api-results")
+}
+
 func (s *Server) setupRoutes() {
 	var uploadHandlers []gin.HandlerFunc
 	if s.cfg.RateLimitPerMinute > 0 {
 		uploadHandlers = append(uploadHandlers, middleware.NewRateLimiter(s.cfg.RateLimitPerMinute).Middleware())
 	}
-	uploadHandlers = append(uploadHandlers, s.handleUpload)
+
+	uiResults, apiResults := s.uiResults(), s.apiResults()
 
 	// Web UI: optional HTTP Basic auth (UI_PASSWORD), CSRF check and rate limit
 	// on uploads. Without UI_PASSWORD the UI stays open as before.
 	ui := s.router.Group("/", middleware.UIBasicAuth(s.cfg.UIUsername, s.cfg.UIPassword))
 	ui.GET("/", s.handleIndex)
-	ui.POST("/", append([]gin.HandlerFunc{middleware.SameOrigin()}, uploadHandlers...)...)
-	ui.GET("/download-all", s.handleDownloadAll)
+	ui.POST("/", append(append([]gin.HandlerFunc{middleware.SameOrigin()}, uploadHandlers...), s.uploadTo(uiResults, ""))...)
+	ui.GET("/download-all", s.downloadAllFrom(uiResults))
+	ui.GET("/download/:filename", s.downloadFrom(uiResults, true))
+	ui.HEAD("/download/:filename", s.downloadFrom(uiResults, true))
+	// Serve only named UI results, never a processed-folder subtree.
+	ui.GET("/processed/:filename", s.downloadFrom(uiResults, false))
+	ui.HEAD("/processed/:filename", s.downloadFrom(uiResults, false))
 
-	// IMP-02 FIX: Add single file download route with Content-Disposition header
-	// so direct URL access triggers a download with the correct filename.
-	ui.GET("/download/:filename", s.handleDownload)
-	ui.Static("/processed", s.cfg.ProcessedFolder)
-
-	s.router.Static("/static", "./web/static")
+	// Serve only bundled assets, even if an operator configures output
+	// storage inside the asset tree.
+	for _, asset := range []string{"assets/hero.svg", "assets/logo.svg", "css/style.css", "js/app.js"} {
+		s.router.StaticFile("/static/"+asset, "./web/static/"+asset)
+	}
 
 	// Developer API
 	// IMP-05 FIX: Add CORS middleware to API routes so browser-based
@@ -110,8 +126,15 @@ func (s *Server) setupRoutes() {
 	api := s.router.Group("/api/v1")
 	api.Use(middleware.CORS())
 	api.Use(middleware.APIKeyAuth(s.cfg.APIKey))
+	// Register preflights so Gin enters CORS before APIKeyAuth.
+	for _, path := range []string{"/process", "/download/:filename", "/download-all", "/status"} {
+		api.OPTIONS(path, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	}
 
-	api.POST("/process", uploadHandlers...)
+	api.POST("/process", append(uploadHandlers, s.uploadTo(apiResults, "/api/v1/download/"))...)
+	api.GET("/download/:filename", s.downloadFrom(apiResults, true))
+	api.HEAD("/download/:filename", s.downloadFrom(apiResults, true))
+	api.GET("/download-all", s.downloadAllFrom(apiResults))
 	api.GET("/status", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "operational", "version": "v2.0.0-go"})
 	})
@@ -121,40 +144,59 @@ func (s *Server) handleIndex(c *gin.Context) {
 	c.File("./web/templates/index.html")
 }
 
-// IMP-02 FIX: New route for downloading a single processed file with
-// proper Content-Disposition header.
-func (s *Server) handleDownload(c *gin.Context) {
-	filename := filepath.Base(c.Param("filename"))
-	if !archiveName.MatchString(filename) {
-		c.String(http.StatusNotFound, "File not found")
-		return
-	}
+// downloadFrom opens a single regular result in the route's own namespace.
+func (s *Server) downloadFrom(dir string, attachment bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		filename := c.Param("filename")
+		if !archiveName.MatchString(filename) {
+			c.String(http.StatusNotFound, "File not found")
+			return
+		}
 
-	// Like /download-all, open through an os.Root so the name can never
-	// escape the processed folder (including via symlinks).
-	root, err := os.OpenRoot(s.cfg.ProcessedFolder)
-	if err != nil {
-		c.String(http.StatusInternalServerError, "Failed to open file")
-		return
-	}
-	defer func() { _ = root.Close() }()
-	f, err := root.Open(filename)
-	if err != nil {
-		c.String(http.StatusNotFound, "File not found")
-		return
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		c.String(http.StatusNotFound, "File not found")
-		return
-	}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			c.String(http.StatusNotFound, "File not found")
+			return
+		}
+		defer func() { _ = root.Close() }()
+		f, info, err := openResult(root, filename)
+		if err != nil {
+			c.String(http.StatusNotFound, "File not found")
+			return
+		}
+		defer func() { _ = f.Close() }()
 
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-	http.ServeContent(c.Writer, c.Request, filename, info.ModTime(), f)
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("X-Content-Type-Options", "nosniff")
+		if attachment {
+			c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+		}
+		http.ServeContent(c.Writer, c.Request, filename, info.ModTime(), f)
+	}
 }
 
-func (s *Server) handleDownloadAll(c *gin.Context) {
+func openResult(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, nil, os.ErrNotExist
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		_ = f.Close()
+		return nil, nil, os.ErrNotExist
+	}
+	return f, opened, nil
+}
+
+func (s *Server) downloadAllFrom(dir string) gin.HandlerFunc {
+	return func(c *gin.Context) { s.handleDownloadAll(c, dir) }
+}
+
+func (s *Server) handleDownloadAll(c *gin.Context, dir string) {
 	filenames := c.Query("files")
 	if filenames == "" {
 		c.String(http.StatusBadRequest, "No files specified")
@@ -163,8 +205,12 @@ func (s *Server) handleDownloadAll(c *gin.Context) {
 
 	// All file access goes through an os.Root, which refuses names that
 	// escape the processed folder (including via symlinks).
-	root, rErr := os.OpenRoot(s.cfg.ProcessedFolder)
+	root, rErr := os.OpenRoot(dir)
 	if rErr != nil {
+		if errors.Is(rErr, os.ErrNotExist) {
+			c.String(http.StatusNotFound, "No matching files")
+			return
+		}
 		c.String(http.StatusInternalServerError, "Failed to create zip")
 		return
 	}
@@ -176,17 +222,21 @@ func (s *Server) handleDownloadAll(c *gin.Context) {
 	seen := make(map[string]bool)
 	var totalBytes int64
 	for _, name := range strings.Split(filenames, ",") {
-		safeName := filepath.Base(name)
+		safeName := name
 		if !archiveName.MatchString(safeName) || seen[safeName] {
 			continue
 		}
 		seen[safeName] = true
-		info, err := root.Stat(safeName)
+		info, err := root.Lstat(safeName)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		totalBytes += info.Size()
 		members = append(members, safeName)
+	}
+	if len(members) == 0 {
+		c.String(http.StatusNotFound, "No matching files")
+		return
 	}
 	if len(members) > maxArchiveFiles {
 		c.String(http.StatusRequestEntityTooLarge, fmt.Sprintf("Too many files (max %d per archive)", maxArchiveFiles))
@@ -225,7 +275,7 @@ func (s *Server) handleDownloadAll(c *gin.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		file, err := root.Open(name)
+		file, _, err := openResult(root, name)
 		if err != nil {
 			continue
 		}
@@ -252,6 +302,7 @@ func (s *Server) handleDownloadAll(c *gin.Context) {
 	_ = archive.Close()
 	_ = zipFile.Close()
 
+	c.Header("Cache-Control", "private, no-store")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", zipName))
 	c.File(zipPath)
 
@@ -287,7 +338,20 @@ func publicError(err error) string {
 	return "internal processing error"
 }
 
-func (s *Server) handleUpload(c *gin.Context) {
+func (s *Server) uploadTo(dir, downloadPrefix string) gin.HandlerFunc {
+	return func(c *gin.Context) { s.handleUpload(c, dir, downloadPrefix) }
+}
+
+func (s *Server) handleUpload(c *gin.Context, dir, downloadPrefix string) {
+	// Admit the whole job before buffering its request or creating temporary files.
+	select {
+	case s.jobs <- struct{}{}:
+		defer func() { <-s.jobs }()
+	default:
+		c.Header("Retry-After", "1")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "processing capacity is temporarily full"})
+		return
+	}
 	// Hard cap on the request body; MaxMultipartMemory alone only limits
 	// in-memory buffering and lets larger parts spill to disk.
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, s.cfg.MaxContentLength)
@@ -453,8 +517,26 @@ func (s *Server) handleUpload(c *gin.Context) {
 		RenameTemplate: renameTemplate,
 	}
 
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		log.Printf("failed to create result directory: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "results unavailable"})
+		return
+	}
+	// Reject a symlink in place of the newly separated output directory.
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "results unavailable"})
+		return
+	}
+
 	var results []processor.ProcessResult
 	var processedPaths []string
+	if opts.Format == "pdf" {
+		defer func() {
+			for _, path := range processedPaths {
+				_ = os.Remove(path)
+			}
+		}()
+	}
 	var errs []string
 
 	for _, file := range files {
@@ -477,15 +559,7 @@ func (s *Server) handleUpload(c *gin.Context) {
 			continue
 		}
 
-		// Bound the number of images decoded at once across all requests.
-		select {
-		case s.jobs <- struct{}{}:
-		case <-c.Request.Context().Done():
-			_ = os.Remove(uploadPath)
-			return
-		}
-		res, err := processor.ProcessImage(c.Request.Context(), uploadPath, file.Filename, s.cfg.ProcessedFolder, &opts)
-		<-s.jobs
+		res, err := processor.ProcessImage(c.Request.Context(), uploadPath, file.Filename, dir, &opts)
 		_ = os.Remove(uploadPath)
 		if c.Request.Context().Err() != nil {
 			// The client is gone; skip the remaining files.
@@ -505,11 +579,25 @@ func (s *Server) handleUpload(c *gin.Context) {
 	// with just the PDF document instead of returning both the PDF and intermediate JPGs.
 	// This prevents the frontend from displaying intermediate JPGs to the user.
 	if opts.Format == "pdf" && len(processedPaths) > 0 {
+		remaining := maxPDFIntermediateBytes
+		for _, path := range processedPaths {
+			info, err := os.Stat(path)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "results unavailable"})
+				return
+			}
+			if info.Size() > remaining {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "PDF input exceeds the processing budget"})
+				return
+			}
+			remaining -= info.Size()
+		}
 		token, err := processor.RandomToken()
 		if err != nil {
-			token = strconv.FormatInt(time.Now().UnixNano(), 10)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal processing error"})
+			return
 		}
-		pdfPath := filepath.Join(s.cfg.ProcessedFolder, "document_"+token+".pdf")
+		pdfPath := filepath.Join(dir, "document_"+token+".pdf")
 		if err := processor.CreatePDF(processedPaths, pdfPath); err == nil {
 			pdfResult := processor.ProcessResult{
 				OriginalName:  "Multiple Images",
@@ -520,7 +608,9 @@ func (s *Server) handleUpload(c *gin.Context) {
 			}
 			results = []processor.ProcessResult{pdfResult}
 		} else {
+			_ = os.Remove(pdfPath)
 			log.Printf("failed to create PDF: %v", err)
+			results = nil
 			errs = append(errs, "failed to create PDF")
 		}
 	}
@@ -535,6 +625,12 @@ func (s *Server) handleUpload(c *gin.Context) {
 		return
 	}
 
+	if downloadPrefix != "" {
+		for i := range results {
+			results[i].DownloadURL = downloadPrefix + url.PathEscape(results[i].ProcessedName)
+		}
+	}
+	c.Header("Cache-Control", "private, no-store")
 	response := gin.H{
 		"results": results,
 	}
@@ -549,7 +645,9 @@ func (s *Server) startCleanupWorker() {
 	ticker := time.NewTicker(1 * time.Hour)
 	for range ticker.C {
 		s.cleanupFiles(s.cfg.UploadFolder, 1*time.Hour)
-		s.cleanupFiles(s.cfg.ProcessedFolder, 12*time.Hour)
+		s.cleanupFiles(s.cfg.ProcessedFolder, 12*time.Hour) // legacy, now unserved results
+		s.cleanupFiles(s.uiResults(), 12*time.Hour)
+		s.cleanupFiles(s.apiResults(), 12*time.Hour)
 	}
 }
 
@@ -561,6 +659,9 @@ func (s *Server) cleanupFiles(dir string, maxAge time.Duration) {
 
 	now := time.Now()
 	for _, f := range files {
+		if f.IsDir() {
+			continue
+		}
 		info, err := f.Info()
 		if err != nil {
 			continue
