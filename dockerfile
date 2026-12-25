@@ -23,7 +23,7 @@ WORKDIR /app
 
 # Install fonts for text overlay and ca-certificates for HTTPS
 RUN apk add --no-cache ttf-dejavu ca-certificates 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0' \
-    'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
+    'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13'
 
 # Copy binary from builder
 COPY --from=builder /app/image-resizer .
