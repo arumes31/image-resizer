@@ -7,7 +7,7 @@ import (
 )
 
 func TestWithoutForwardedPrefix(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequest(http.MethodGet, "/health", http.NoBody)
 	req.Header.Add("X-Forwarded-Prefix", "/example")
 	req.Header.Add("X-Forwarded-Prefix", "/other")
 	req.Header.Set("X-Forwarded-Proto", "https")
