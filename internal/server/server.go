@@ -72,7 +72,7 @@ func NewServer(cfg *config.Config) *Server {
 		archives: make(chan struct{}, maxConcurrentArchives),
 		http: &http.Server{
 			Addr:         ":" + cfg.Port,
-			Handler:      r,
+			Handler:      withoutForwardedPrefix(r),
 			ReadTimeout:  15 * time.Second,
 			WriteTimeout: 15 * time.Second,
 			IdleTimeout:  60 * time.Second,
